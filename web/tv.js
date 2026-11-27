@@ -816,6 +816,94 @@ var TV = (function () {
     /** The TV's model, firmware, system, IP address and this app's version, for About this TV. */
     about: about,
 
+    /**
+     * Running user apps for Task Manager: [{appId, contextId, name}].
+     * Uses Tizen's native getAppsContext() with Vetro's Protected/Background/FriendlyNames rules (dock/src/Core/Tasks.cs).
+     */
+    runningApps: function (done) {
+      var PROTECTED = {
+        'org.tizen.tv-viewer': true, 'org.tizen.menu': true, 'org.tizen.function-osd': true,
+        'com.samsung.tv.sboard-app': true, 'org.tizen.welcome-mode': true, 'org.tizen.hbbtv': true,
+        'org.tizen.ScreenMirroring-app-tv': true, 'com.samsung.hitcomp': true, 'org.tizen.volume': true,
+        'org.tizen.volume-app': true, 'org.tizen.screen-saver': true, 'com.samsung.tv.notification': true,
+        'com.samsung.tv.coba.adagent': true, 'org.tizen.ambientapp': true, 'com.samsung.tv.quicklaunch': true,
+        'capi-bnr-tv': true, 'com.samsung.tv.preview-updater': true,
+        'com.samsung.tv.searchall': true, 'com.samsung.tv.MultiControlApp': true
+      };
+      var FRIENDLY = {
+        'com.samsung.tv.csfs': 'Samsung Home',
+        'com.samsung.tv.store': 'Apps',
+        'com.samsung.tv.cobalt-yt': 'YouTube'
+      };
+      if (samsung) {
+        try {
+          window.tizen.application.getAppsContext(function (contexts) {
+            var out = [], seen = {};
+            for (var i = 0; contexts && i < contexts.length; i++) {
+              var ctx = contexts[i], id = ctx && ctx.appId;
+              if (!id || id === self || seen[id] || PROTECTED[id] || id.indexOf('vetrotvapp') === 0) continue;
+              var info = null;
+              try { info = window.tizen.application.getAppInfo(id); } catch (e) {}
+              var friendly = FRIENDLY[id];
+              if (!friendly) {
+                if (!info || info.show === false || SAMSUNG_HIDDEN.test(id)) continue;
+              }
+              seen[id] = true;
+              var name = friendly || (info && (SAMSUNG_TITLES[id] || info.name)) || id;
+              out.push({appId: id, contextId: ctx.id, name: name});
+            }
+            done(null, out);
+          }, function (err) {
+            done(new Error((err && err.message) || 'Could not read running apps'), []);
+          });
+        } catch (e) {
+          done(e, []);
+        }
+        return;
+      }
+      if (!webos) {
+        if (!window._mockTasks) {
+          window._mockTasks = [
+            {appId: 'youtube.leanback.v4', contextId: 'ctx-yt', name: 'YouTube'},
+            {appId: 'netflix', contextId: 'ctx-nf', name: 'Netflix'},
+            {appId: 'com.apple.appletv', contextId: 'ctx-atv', name: 'Apple TV'},
+            {appId: 'spotify-beehive', contextId: 'ctx-sp', name: 'Spotify'},
+            {appId: 'com.samsung.tv.csfs', contextId: 'ctx-home', name: 'Samsung Home'}
+          ];
+        }
+        setTimeout(function () { done(null, window._mockTasks.slice()); }, 60);
+        return;
+      }
+      done(new Error('Task Manager is only supported on Samsung Tizen'), []);
+    },
+
+    /** Closes a running app via our loopback-only fmtv-tasks Vetro Shard (127.0.0.1:8098/close). */
+    killApp: function (appId, contextId, done) {
+      if (samsung) {
+        var x = new XMLHttpRequest(), over = false;
+        x.open('POST', 'http://127.0.0.1:8098/close', true);
+        x.timeout = 6000;
+        x.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+        x.onreadystatechange = function () {
+          if (x.readyState !== 4 || over) return;
+          over = true;
+          var r = null;
+          try { r = JSON.parse(x.responseText); } catch (e) {}
+          if (x.status === 200 && r && r.ok) { if (done) done(null); }
+          else { if (done) done(new Error((r && r.error) || ('HTTP ' + x.status))); }
+        };
+        x.ontimeout = x.onerror = function () { if (!over) { over = true; if (done) done(new Error('Task helper not running')); } };
+        try { x.send(JSON.stringify({appId: appId})); } catch (e) { if (!over) { over = true; if (done) done(e); } }
+        return;
+      }
+      if (!webos) {
+        if (window._mockTasks) window._mockTasks = window._mockTasks.filter(function (x) { return x.contextId !== contextId; });
+        setTimeout(function () { if (done) done(null); }, 250);
+        return;
+      }
+      if (done) done(new Error('Unsupported'));
+    },
+
     /** LG: keeps the TV's screensaver away while ours will take over (`hold` says when). */
     holdScreenSaver: holdScreenSaver,
 
